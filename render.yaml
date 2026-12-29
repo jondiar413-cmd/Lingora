@@ -1,0 +1,71 @@
+# LINGORA — zero-cost, no-card deployment (Render Blueprint).
+#
+# Free tier reality (documented honestly in docs/free-deployment-fa.md):
+#   - 512 MB RAM / 0.1 CPU, 750 instance-hours/month, no credit card.
+#   - Sleeps after ~15 min idle; first request wakes it in ~1 minute.
+#   - Free *.onrender.com subdomain; no custom domain needed.
+# Database: Neon free Postgres (DATABASE_URL pooled + DIRECT_URL direct).
+# Redis:    Upstash free (rediss:// URL). AI: bynara free model.
+# Workers run in-process (RUN_WORKER_IN_PROCESS=true) — there is no second
+# free service to spare. Paid/VPS deployment keeps the split worker
+# (infra/docker-compose.prod.yml) and leaves this flag off.
+#
+# Secrets: sync:false = Render prompts for the value in the dashboard when
+# the Blueprint is applied. Values are NEVER stored in this repo.
+# Guide (Persian, step by step): docs/free-deployment-fa.md
+
+services:
+  - type: web
+    name: lingora-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    # Render injects PORT; the API binds 0.0.0.0:$PORT (src/main.ts).
+    healthCheckPath: /api/v1/health/live
+    autoDeploy: true
+    envVars:
+      # --- Non-secret defaults (safe in git) ---
+      - key: NODE_ENV
+        value: production
+      - key: RUN_WORKER_IN_PROCESS
+        value: "true"
+      - key: TRUST_PROXY
+        value: "true"
+      # 512 MB free instance: cap V8 old-space so GC works before the
+      # container OOM-killer does. Prisma/argon2 native memory sits
+      # outside the heap, hence 384 rather than ~480.
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=384
+      - key: AI_PROVIDER
+        value: openai-compatible
+      - key: AI_BASE_URL
+        value: https://router.bynara.id/v1
+      - key: AI_MODEL
+        value: mistral-medium-free
+      # Empty = no cross-origin browser access (mobile app is unaffected).
+      # Set to the CMS origin later if the CMS is hosted on the web.
+      - key: CORS_ORIGINS
+        value: ""
+      # --- Secrets: entered by the owner in the Render dashboard only ---
+      # Neon POOLED connection string (host contains "-pooler").
+      # Append ?pgbouncer=true&connection_limit=5 if Neon did not add params.
+      - key: DATABASE_URL
+        sync: false
+      # Neon DIRECT connection string (no "-pooler") — migrations only.
+      - key: DIRECT_URL
+        sync: false
+      # Upstash Redis URL (rediss://default:...@....upstash.io:6379).
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: METRICS_TOKEN
+        generateValue: true
+      # bynara API key — owner pastes it in the Render dashboard only.
+      # Never in git, never in the mobile app, never in chat.
+      - key: AI_API_KEY
+        sync: false

@@ -1,0 +1,119 @@
+# LINGORA local development infrastructure.
+#
+#   docker compose -f infra/docker-compose.yml up -d          # db + cache only
+#   docker compose -f infra/docker-compose.yml --profile apps up -d
+#
+# The api/cms services are profile-gated placeholders: `up` works for
+# PostgreSQL + Redis alone before their Dockerfiles exist.
+#
+# WARNING: credentials below are LOCAL-DEV-ONLY defaults. Never reuse them in
+# staging/production; real secrets come from a secret manager / Secure Vault.
+
+name: lingora
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      # local-dev-only defaults — override via infra/.env if desired
+      POSTGRES_USER: ${POSTGRES_USER:-lingora}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lingora_local_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-lingora}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lingora} -d ${POSTGRES_DB:-lingora}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # --- App placeholders (profile-gated) -------------------------------------
+  # Uncomment/adjust once apps/api and apps/cms have Dockerfiles.
+  api:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-lingora}:${POSTGRES_PASSWORD:-lingora_local_dev_only}@postgres:5432/${POSTGRES_DB:-lingora}
+      REDIS_URL: redis://redis:6379
+      # AI Gateway: empty placeholders — set real values via secret manager only.
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+    ports:
+      - "${API_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  cms:
+    profiles: ["apps"]
+    build:
+      context: ..
+      dockerfile: apps/cms/Dockerfile
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3000}
+    ports:
+      - "${CMS_PORT:-3001}:3001"
+    depends_on:
+      - api
+
+  # --- Monitoring (profile-gated) -------------------------------------------
+  # docker compose -f infra/docker-compose.yml --profile monitoring up -d
+  # Scrapes the API at api:3000/api/v1/metrics (start the api service too,
+  # --profile apps, or point prometheus.yml at host.docker.internal).
+  # Grafana admin password is a LOCAL-DEV default; override via
+  # GRAFANA_ADMIN_PASSWORD in infra/.env and never expose this stack publicly
+  # without real credentials + TLS.
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v2.54.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-lingora-local-dev}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3002}:3000"
+    depends_on:
+      - prometheus
+
+
+volumes:
+  postgres-data:
+  redis-data:
+  prometheus-data:
+  grafana-data:

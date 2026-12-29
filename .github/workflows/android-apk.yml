@@ -1,0 +1,87 @@
+name: Build Android APK (free)
+
+# Builds an installable release APK (debug-signed) on GitHub's free runners.
+# No secrets required. Run manually: Actions tab -> this workflow -> Run workflow.
+# The APK is attached as a downloadable artifact named "lingora-apk".
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: "Public API base URL baked into the app (leave empty for offline/seed mode)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EXPO_PUBLIC_API_URL: ${{ inputs.api_url }}
+      CI: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build workspace packages (shared, design-tokens)
+        run: pnpm --filter @lingora/shared --filter @lingora/design-tokens build
+
+      - name: Expo prebuild (Android)
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --clean
+
+      - name: Point Gradle at the runner Android SDK
+        working-directory: apps/mobile/android
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          # Ship ARM builds only (covers virtually all phones, smaller APK)
+          sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=armeabi-v7a,arm64-v8a/' gradle.properties
+          chmod +x gradlew
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK (debug signing, installable)
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease --max-workers=4
+
+      - name: Show APK info
+        working-directory: apps/mobile/android
+        run: |
+          ls -lh app/build/outputs/apk/release/
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging app/build/outputs/apk/release/app-release.apk | head -5 || true
+          sha256sum app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lingora-apk
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30

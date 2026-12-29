@@ -1,0 +1,44 @@
+# Build context is the repo root (see apps/api/Dockerfile, apps/cms/Dockerfile).
+# Keep secrets, VCS data, and build artifacts out of every image.
+
+.git
+.github
+.turbo
+docs
+infra
+
+# Secrets / env — runtime values come from the secret manager only.
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.production.example
+apps/mobile/secrets
+*.p8
+*.keystore
+*.jks
+google-play-service-account*.json
+
+# Dependencies and build output are recreated inside the image.
+**/node_modules
+**/dist
+**/.next
+**/.expo
+**/coverage
+*.tsbuildinfo
+*.log
+
+# Mobile app is not part of the api/cms images (its package.json is still
+# copied explicitly in the Dockerfiles for pnpm workspace resolution —
+# .dockerignore does not block that because only these paths are excluded).
+apps/mobile/app
+apps/mobile/assets
+apps/mobile/components
+apps/mobile/lib
+apps/mobile/*.json
+!apps/mobile/package.json
+
+.DS_Store
+backups

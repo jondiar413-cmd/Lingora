@@ -1,0 +1,87 @@
+{
+  "expo": {
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0B1026"
+      },
+      "package": "com.lingora.app",
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ],
+      "blockedPermissions": [
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.READ_CONTACTS",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "rtlNote": "RTL/LTR: layouts use logical start/end properties. Switching fa/en calls I18nManager.forceRTL (src/i18n) and requires an app restart to fully mirror native layout; text uses textAlign auto meanwhile.",
+      "releasePlaceholders": {
+        "bundleIdentifier": "com.lingora.app is a PLACEHOLDER — confirm the final reverse-domain id before first store submission; it cannot change afterwards.",
+        "easProjectId": "REPLACE_WITH_EAS_PROJECT_ID (run `eas init`)",
+        "apiUrl": "Set EXPO_PUBLIC_API_URL per EAS profile; .example hosts in eas.json are placeholders.",
+        "assets": "assets/*.png are generated placeholders — replace with final brand artwork (see assets/README.md).",
+        "iosPrivacyManifest": "Not declared yet: complete NSPrivacyCollectedDataTypes truthfully (account email, user content, diagnostics if Sentry enabled) before submission — see docs/release-checklist.md."
+      },
+      "eas": {
+        "projectId": "REPLACE_WITH_EAS_PROJECT_ID"
+      }
+    },
+    "ios": {
+      "bundleIdentifier": "com.lingora.app",
+      "supportsTablet": true,
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Allow LINGORA to use your microphone to record your voice for speaking practice. / برای تمرین صحبت کردن و ارزیابی تلفظ، اجازهٔ دسترسی به میکروفون بدهید.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "name": "LINGORA",
+    "newArchEnabled": true,
+    "orientation": "portrait",
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-sqlite",
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Allow LINGORA to use your microphone to record your voice for speaking practice. / برای تمرین صحبت کردن و ارزیابی تلفظ، لطفاً اجازهٔ دسترسی LINGORA به میکروفون را بدهید."
+        }
+      ],
+      "expo-notifications"
+    ],
+    "scheme": "lingora",
+    "slug": "lingora",
+    "userInterfaceStyle": "automatic",
+    "version": "1.0.0",
+    "description": "LINGORA — Learn Beyond Limits. Structured English learning (A1–B1) with AI tutors, smart dictionary, speech practice and exams. / آموزش ساخت‌یافتهٔ زبان انگلیسی با مربی هوش مصنوعی",
+    "icon": "./assets/icon.png",
+    "primaryColor": "#7C3AED",
+    "backgroundColor": "#0B1026",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B1026"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "enabled": false,
+      "checkAutomatically": "NEVER",
+      "fallbackToCacheTimeout": 0
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

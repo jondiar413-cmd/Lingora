@@ -1,0 +1,47 @@
+# LINGORA production reverse proxy (Caddy 2).
+#
+# Set DOMAIN in infra/.env.production (e.g. DOMAIN=lingora.example.com) and
+# point DNS A/AAAA records for api.$DOMAIN and cms.$DOMAIN at this host.
+# Caddy obtains and renews Let's Encrypt certificates automatically
+# (ACME_EMAIL optional but recommended for expiry notices).
+# For local testing without public DNS, set DOMAIN=localhost — Caddy then
+# serves https://api.localhost / https://cms.localhost with a local CA.
+
+# Optional: set an ACME contact email by uncommenting and filling in.
+# {
+#	email ops@example.com
+# }
+
+(common) {
+	encode zstd gzip
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+api.{$DOMAIN} {
+	import common
+	reverse_proxy api:3000 {
+		health_uri /api/v1/health/live
+		health_interval 30s
+	}
+}
+
+cms.{$DOMAIN} {
+	import common
+	reverse_proxy cms:3001 {
+		health_uri /
+		health_interval 30s
+	}
+}
+
+# Apex -> CMS.
+{$DOMAIN} {
+	redir https://cms.{$DOMAIN}{uri} permanent
+}

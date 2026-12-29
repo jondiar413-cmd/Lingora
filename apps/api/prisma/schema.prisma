@@ -1,0 +1,1490 @@
+// LINGORA — PostgreSQL schema (Prisma).
+// Conventions: cuid ids, createdAt/updatedAt everywhere, deletedAt soft-delete
+// on user/content rows, @@index on foreign keys and hot lookups.
+// CEFR levels / plan ids / tutor slugs mirror @lingora/shared (CEFR_LEVELS,
+// PLANS, TUTORS) — seed Plan/AiTutor/Role rows from those constants so the
+// client, API and DB cannot drift. TODO: prisma/seed.ts doing exactly that.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum CefrLevel {
+  A0
+  A1
+  A2
+  B1
+  B2
+  C1
+  C2
+}
+enum RoleName {
+  learner
+  viewer
+  editor
+  admin
+}
+enum UserStatus {
+  active
+  suspended
+  deleted
+}
+enum DevicePlatform {
+  ios
+  android
+  web
+}
+enum ContentStatus {
+  draft
+  published
+  archived
+}
+enum LessonType {
+  reading
+  listening
+  speaking
+  writing
+  grammar
+  vocabulary
+  mixed
+}
+enum Skill {
+  listening
+  speaking
+  reading
+  writing
+  grammar
+  vocabulary
+  pronunciation
+}
+enum ExerciseType {
+  multiple_choice
+  fill_blank
+  matching
+  ordering
+  dictation
+  speaking_prompt
+  writing_prompt
+}
+enum ExamType {
+  placement
+  ielts
+  toefl
+  general
+}
+enum SubscriptionStatus {
+  active
+  trialing
+  past_due
+  grace
+  cancelled
+  expired
+}
+enum TransactionStatus {
+  pending
+  succeeded
+  failed
+  refunded
+}
+enum NotificationType {
+  streak
+  achievement
+  reminder
+  community
+  system
+  billing
+}
+enum MediaKind {
+  image
+  audio
+  video
+  document
+}
+enum MediaStatus {
+  pending_upload
+  ready
+  failed
+}
+enum ReportStatus {
+  open
+  reviewing
+  resolved
+  dismissed
+}
+enum GroupVisibility {
+  public
+  private
+}
+enum FriendshipStatus {
+  pending
+  accepted
+  declined
+  blocked
+}
+enum GroupMemberRole {
+  member
+  moderator
+  owner
+}
+enum AiMessageRole {
+  system
+  user
+  assistant
+}
+enum SyncOperation {
+  upsert
+  delete
+}
+enum OAuthProvider {
+  google
+  apple
+}
+enum AuthTokenPurpose {
+  email_verification
+  password_reset
+}
+enum LessonProgressStatus {
+  not_started
+  in_progress
+  completed
+}
+enum Visibility {
+  public
+  friends
+  private
+}
+enum MessagingPolicy {
+  everyone
+  friends
+  nobody
+}
+enum SharedVisibility {
+  public
+  friends
+  group
+  private
+}
+enum SharedContentKind {
+  post
+  achievement
+  lesson
+  vocabulary
+  tip
+}
+enum ModerationActionType {
+  dismiss
+  remove_content
+  warn
+  suspend_user
+  restore_content
+}
+enum ChallengeMetric {
+  xp
+  lessons
+  reviews
+  minutes
+}
+enum ChallengePeriod {
+  daily
+  weekly
+}
+enum GroupChallengeStatus {
+  active
+  completed
+  cancelled
+}
+enum ExamAttemptStatus {
+  in_progress
+  submitted
+  expired
+  abandoned
+}
+enum WebhookEventStatus {
+  received
+  processed
+  ignored
+  failed
+}
+enum SavedContentKind {
+  lesson
+  course
+  vocabulary
+  exam
+  external
+}
+enum TextAnalysisStatus {
+  pending_ai
+  completed
+  ai_not_configured
+  failed
+}
+
+// ---------------------------------------------------------------- identity
+model User {
+  id           String     @id @default(cuid())
+  // Nullable: phone-OTP and some OAuth (Apple relay / no-email) accounts may
+  // have no email. Postgres unique allows multiple NULLs.
+  email           String?   @unique
+  emailVerifiedAt DateTime?
+  phone           String?   @unique // E.164, for OTP sign-in
+  phoneVerifiedAt DateTime?
+  passwordHash    String? // Argon2id; null for OAuth/OTP-only accounts; never returned
+  status       UserStatus @default(active)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  deletedAt    DateTime?
+
+  profile           Profile?
+  sessions          Session[]
+  devices           Device[]
+  roles             UserRole[]
+  placementResults  PlacementResult[]
+  attempts          Attempt[]
+  savedWords        SavedWord[]
+  flashcards        Flashcard[]
+  srsReviews        SrsReview[]
+  examAttempts      ExamAttempt[]
+  skillProgress     SkillProgress[]
+  dailyActivity     DailyActivity[]
+  userAchievements  UserAchievement[]
+  aiConversations   AiConversation[]
+  aiUsage           AiUsage[]
+  speechAttempts    SpeechAttempt[]
+  friendsSent       Friend[]           @relation("FriendRequester")
+  friendsReceived   Friend[]           @relation("FriendAddressee")
+  ownedGroups       Group[]            @relation("GroupOwner")
+  groupMembers      GroupMember[]
+  communityMessages CommunityMessage[]
+  reportsMade       Report[]           @relation("Reporter")
+  reportsAgainst    Report[]           @relation("ReportedUser")
+  blocksMade        Block[]            @relation("Blocker")
+  blocksReceived    Block[]            @relation("Blocked")
+  subscriptions     Subscription[]
+  entitlements      Entitlement[]
+  transactions      Transaction[]
+  notifications     Notification[]
+  mediaAssets       MediaAsset[]
+  auditLogs         AuditLog[]
+  syncRecords       SyncRecord[]
+  authoredCourses   Course[]           @relation("CourseAuthor")
+  contentVersions   ContentVersion[]
+  oauthAccounts     OAuthAccount[]
+  authTokens        AuthToken[]
+  otpChallenges     OtpChallenge[]
+  lessonProgress    LessonProgress[]
+  directMessagesSent     DirectMessage[] @relation("DmSender")
+  directMessagesReceived DirectMessage[] @relation("DmRecipient")
+  sharedPosts            SharedContentPost[]
+  groupChallengesCreated GroupChallenge[] @relation("GroupChallengeCreator")
+  groupChallengeEntries  GroupChallengeParticipant[]
+  moderationActions      ModerationAction[] @relation("Moderator")
+  ownedExams             Exam[] @relation("ExamOwner")
+  weeklyGoals            WeeklyGoal[]
+  periodChallenges       PeriodChallenge[]
+  personalNotes          PersonalNote[]
+  flashcardDecks         FlashcardDeck[]
+  customQuizzes          CustomQuiz[]
+  customQuizAttempts     CustomQuizAttempt[]
+  savedContent           SavedContent[]
+  textAnalyses           TextAnalysis[]
+
+  @@index([status])
+  @@index([deletedAt])
+}
+
+model Profile {
+  id             String    @id @default(cuid())
+  userId         String    @unique
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName    String
+  nativeLanguage String    @default("fa") // BCP-47; UI is RTL/LTR aware
+  locale         String    @default("fa-IR")
+  timezone       String    @default("UTC")
+  currentLevel   CefrLevel @default(A1)
+  targetLevel    CefrLevel @default(B1)
+  dailyGoalXp    Int       @default(50)
+  avatarUrl      String?
+  // Phase 4 privacy: who may view the profile / see progress / send DMs.
+  // Enforced server-side via @lingora/shared canViewProfile/canMessage.
+  visibility       Visibility      @default(public)
+  progressSharing  Visibility      @default(friends)
+  messagingPolicy  MessagingPolicy @default(everyone)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+model Device {
+  id         String         @id @default(cuid())
+  userId     String
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform   DevicePlatform
+  name       String?
+  pushToken  String? // FCM/APNs token; rotate on refresh, clear on logout
+  lastSeenAt DateTime       @default(now())
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  sessions   Session[]
+
+  @@index([userId])
+}
+
+model Session {
+  id               String    @id @default(cuid())
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId         String?
+  device           Device?   @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  // Only a SHA-256 hash of the refresh token is stored, never the token.
+  refreshTokenHash String    @unique
+  familyId         String // rotation family: reuse of an old token revokes the family
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  replacedById     String?   @unique
+  replacedBy       Session?  @relation("SessionRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces         Session?  @relation("SessionRotation")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+model Role {
+  id        String     @id @default(cuid())
+  name      RoleName   @unique
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  users     UserRole[]
+}
+
+model UserRole {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roleId    String
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([userId, roleId])
+  @@index([roleId])
+}
+
+model PlacementResult {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  level        CefrLevel
+  scorePercent Int
+  skillScores  Json      @default("{}") // { listening: 72, grammar: 55, ... }
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+}
+
+// ----------------------------------------------------------------- content
+model Course {
+  id          String        @id @default(cuid())
+  slug        String        @unique
+  title       String
+  description String        @default("")
+  level       CefrLevel
+  status      ContentStatus @default(draft)
+  sortOrder   Int           @default(0)
+  authorId    String?
+  author      User?         @relation("CourseAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  chapters    Chapter[]
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  deletedAt   DateTime?
+
+  @@index([level, status])
+  @@index([authorId])
+}
+
+model Chapter {
+  id        String        @id @default(cuid())
+  courseId  String
+  course    Course        @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title     String
+  sortOrder Int           @default(0)
+  status    ContentStatus @default(draft)
+  lessons   Lesson[]
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  deletedAt DateTime?
+
+  @@index([courseId, sortOrder])
+}
+
+model Lesson {
+  id           String        @id @default(cuid())
+  chapterId    String
+  chapter      Chapter       @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  slug         String
+  title        String
+  type         LessonType    @default(mixed)
+  skill        Skill?
+  level        CefrLevel
+  status       ContentStatus @default(draft)
+  sortOrder    Int           @default(0)
+  xpReward     Int           @default(10)
+  // Structured content blocks (text/audio/image/dialogue) rendered by clients.
+  blocks       Json          @default("[]")
+  exercises    Exercise[]
+  translations Translation[]
+  progress     LessonProgress[]
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  deletedAt    DateTime?
+
+  @@unique([chapterId, slug])
+  @@index([level, status])
+}
+
+/// Immutable snapshot of any content entity on each publish/edit (CMS history).
+model ContentVersion {
+  id         String   @id @default(cuid())
+  entityType String // "course" | "chapter" | "lesson" | "exercise" | ...
+  entityId   String
+  version    Int
+  payload    Json
+  authorId   String?
+  author     User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([entityType, entityId, version])
+  @@index([entityType, entityId])
+}
+
+/// Localised strings for a lesson or a dictionary entry (fa, ar, ...).
+model Translation {
+  id                String           @id @default(cuid())
+  locale            String // BCP-47, e.g. "fa-IR"
+  lessonId          String?
+  lesson            Lesson?          @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  vocabularyEntryId String?
+  vocabularyEntry   VocabularyEntry? @relation(fields: [vocabularyEntryId], references: [id], onDelete: Cascade)
+  fields            Json             @default("{}") // { title, body, gloss, ... }
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@unique([lessonId, locale])
+  @@unique([vocabularyEntryId, locale])
+  @@index([locale])
+}
+
+model Exercise {
+  id        String        @id @default(cuid())
+  lessonId  String?
+  lesson    Lesson?       @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  type      ExerciseType
+  skill     Skill
+  prompt    String
+  status    ContentStatus @default(draft)
+  sortOrder Int           @default(0)
+  questions Question[]
+  attempts  Attempt[]
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  deletedAt DateTime?
+
+  @@index([lessonId, sortOrder])
+}
+
+model Question {
+  id          String           @id @default(cuid())
+  exerciseId  String?
+  exercise    Exercise?        @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  examId      String?
+  exam        Exam?            @relation(fields: [examId], references: [id], onDelete: Cascade)
+  examSectionId String?
+  examSection   ExamSection?   @relation(fields: [examSectionId], references: [id], onDelete: SetNull)
+  skill       Skill
+  level       CefrLevel? // exam-builder filter; null = any level
+  topic       String? // exam-builder filter, e.g. "travel", "work"
+  prompt      String
+  explanation String           @default("")
+  sortOrder   Int              @default(0)
+  options     QuestionOption[]
+  examLinks   ExamQuestion[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  deletedAt   DateTime?
+
+  @@index([exerciseId, sortOrder])
+  @@index([examId, sortOrder])
+  @@index([skill, level, topic])
+  @@index([examSectionId, sortOrder])
+}
+
+model QuestionOption {
+  id         String   @id @default(cuid())
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  text       String
+  isCorrect  Boolean  @default(false) // server-only; never serialised pre-answer
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([questionId, sortOrder])
+}
+
+/// One submitted quiz/exercise attempt. answers: [{questionId, selectedOptionId}]
+model Attempt {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exerciseId   String?
+  exercise     Exercise? @relation(fields: [exerciseId], references: [id], onDelete: SetNull)
+  scorePercent Int
+  correctCount Int
+  totalCount   Int
+  weakSkills   Json      @default("[]")
+  answers      Json      @default("[]")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([exerciseId])
+}
+
+// -------------------------------------------------------------- dictionary
+model VocabularyEntry {
+  id            String        @id @default(cuid())
+  headword      String
+  partOfSpeech  String // noun | verb | adjective | ...
+  ipa           String        @default("")
+  level         CefrLevel?
+  definition    String
+  status        ContentStatus @default(draft) // draft entries are CMS-only
+  faTranslation String        @default("") // Persian gloss
+  exampleEn     String        @default("")
+  exampleFa     String        @default("")
+  examples      Json          @default("[]") // string[]
+  synonyms      Json          @default("[]")
+  antonyms      Json          @default("[]")
+  collocations  Json          @default("[]")
+  wordFamily    Json          @default("[]")
+  audioMediaId  String?
+  savedBy       SavedWord[]
+  flashcards    Flashcard[]
+  translations  Translation[]
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  deletedAt     DateTime?
+
+  @@unique([headword, partOfSpeech])
+  @@index([headword])
+  @@index([level])
+  @@index([status])
+}
+
+model SavedWord {
+  id                String          @id @default(cuid())
+  userId            String
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vocabularyEntryId String
+  vocabularyEntry   VocabularyEntry @relation(fields: [vocabularyEntryId], references: [id], onDelete: Cascade)
+  note              String          @default("")
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@unique([userId, vocabularyEntryId])
+  @@index([vocabularyEntryId])
+}
+
+// --------------------------------------------------------------------- SRS
+model Flashcard {
+  id                String           @id @default(cuid())
+  userId            String
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vocabularyEntryId String?
+  vocabularyEntry   VocabularyEntry? @relation(fields: [vocabularyEntryId], references: [id], onDelete: SetNull)
+  // Personal Studio deck (null = unfiled / dictionary card). Deleting a
+  // deck unfiles its cards instead of deleting them.
+  deckId            String?
+  deck              FlashcardDeck?   @relation(fields: [deckId], references: [id], onDelete: SetNull)
+  front             String
+  back              String
+  // SM-2 state, advanced by scheduleSrs() from @lingora/shared.
+  repetitions       Int              @default(0)
+  intervalDays      Int              @default(0)
+  easeFactor        Float            @default(2.5)
+  dueAt             DateTime         @default(now())
+  reviews           SrsReview[]
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  deletedAt         DateTime?
+
+  // One dictionary card per (user, entry); manual cards have NULL entry id,
+  // and Postgres treats NULLs as distinct, so they are unaffected.
+  @@unique([userId, vocabularyEntryId])
+  @@index([userId, dueAt])
+  @@index([vocabularyEntryId])
+  @@index([deckId])
+}
+
+model SrsReview {
+  id          String    @id @default(cuid())
+  flashcardId String
+  flashcard   Flashcard @relation(fields: [flashcardId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  grade       Int // 0..5 (SrsGrade in @lingora/shared)
+  reviewedAt  DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([flashcardId, reviewedAt])
+  @@index([userId, reviewedAt])
+}
+
+// ------------------------------------------------------------------- exams
+model Exam {
+  id              String        @id @default(cuid())
+  slug            String        @unique
+  title           String
+  type            ExamType      @default(general)
+  level           CefrLevel?
+  skill           Skill? // builder exams target one skill; templates may mix
+  topic           String?
+  isTemplate      Boolean       @default(false) // IELTS/TOEFL-style starter mocks
+  instructions    String        @default("")
+  // Builder-created exams are private to their owner; catalog/template exams
+  // have ownerId = null and are visible to everyone when published.
+  ownerId         String?
+  owner           User?         @relation("ExamOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  status          ContentStatus @default(draft)
+  durationMinutes Int           @default(30)
+  questions       Question[]
+  examQuestions   ExamQuestion[]
+  sections        ExamSection[]
+  attempts        ExamAttempt[]
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  deletedAt       DateTime?
+
+  @@index([type, status])
+  @@index([ownerId])
+  @@index([isTemplate, status])
+}
+
+/// Ordered section of a template/builder exam (e.g. IELTS Reading part 1).
+model ExamSection {
+  id              String         @id @default(cuid())
+  examId          String
+  exam            Exam           @relation(fields: [examId], references: [id], onDelete: Cascade)
+  title           String
+  skill           Skill?
+  sortOrder       Int            @default(0)
+  durationMinutes Int?
+  instructions    String         @default("")
+  questions       Question[]
+  examQuestions   ExamQuestion[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([examId, sortOrder])
+}
+
+/// Join row linking bank questions into a builder exam without stealing them
+/// from their exercise/template (Question.examId remains the owning exam).
+model ExamQuestion {
+  id         String       @id @default(cuid())
+  examId     String
+  exam       Exam         @relation(fields: [examId], references: [id], onDelete: Cascade)
+  questionId String
+  question   Question     @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  sectionId  String?
+  section    ExamSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  sortOrder  Int          @default(0)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@unique([examId, questionId])
+  @@index([questionId])
+  @@index([sectionId, sortOrder])
+}
+
+model ExamAttempt {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  examId       String
+  exam         Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
+  status       ExamAttemptStatus @default(in_progress)
+  scorePercent Int?
+  bandScore    Float? // IELTS-style band estimate where applicable
+  scaledScore  Int? // TOEFL-style scaled estimate (0-120) where applicable
+  // Autosaved answers: [{questionId, selectedOptionId}] merged on each save.
+  answers      Json      @default("[]")
+  report       Json? // scored report snapshot (bySkill, explanations, advice)
+  lastSavedAt  DateTime?
+  expiresAt    DateTime? // startedAt + duration for timed attempts
+  startedAt    DateTime  @default(now())
+  submittedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([examId])
+  @@index([userId, status])
+}
+
+// ---------------------------------------------------------------- progress
+model SkillProgress {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skill      Skill
+  xp         Int      @default(0)
+  mastery    Float    @default(0) // 0..1 rolling estimate
+  level      CefrLevel @default(A1)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([userId, skill])
+}
+
+model DailyActivity {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date          DateTime @db.Date // in the user's timezone; drives streaks
+  xpEarned      Int      @default(0)
+  minutesStudied Int     @default(0)
+  lessonsDone   Int      @default(0)
+  reviewsDone   Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, date])
+  @@index([date])
+}
+
+model Achievement {
+  id          String            @id @default(cuid())
+  slug        String            @unique
+  title       String
+  description String            @default("")
+  icon        String            @default("")
+  criteria    Json              @default("{}") // { type: "streak", threshold: 7 }
+  xpReward    Int               @default(0)
+  users       UserAchievement[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+}
+
+model UserAchievement {
+  id            String      @id @default(cuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievementId String
+  achievement   Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+  unlockedAt    DateTime    @default(now())
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@unique([userId, achievementId])
+  @@index([achievementId])
+}
+
+// ---------------------------------------------------------------------- AI
+/// Mirror of a @lingora/shared TUTORS persona (seeded); slug = persona id.
+/// systemPrompt is server-only and never returned to clients.
+model AiTutor {
+  id            String           @id @default(cuid())
+  slug          String           @unique
+  name          String
+  focus         String
+  systemPrompt  String
+  minLevel      CefrLevel        @default(A0)
+  premium       Boolean          @default(false)
+  conversations AiConversation[]
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+}
+
+model AiConversation {
+  id         String      @id @default(cuid())
+  userId     String
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tutorId    String
+  tutor      AiTutor     @relation(fields: [tutorId], references: [id], onDelete: Restrict)
+  title      String      @default("")
+  // Role-play scenario slug (@lingora/shared SCENARIOS), null = free chat.
+  scenarioId String?
+  difficulty String      @default("standard") // easy | standard | challenge
+  level      CefrLevel?
+  messages  AiMessage[]
+  usage     AiUsage[]
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  deletedAt DateTime?
+
+  @@index([userId, updatedAt])
+  @@index([tutorId])
+}
+
+model AiMessage {
+  id             String         @id @default(cuid())
+  conversationId String
+  conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           AiMessageRole
+  content        String
+  tokenCount     Int?
+  // StructuredFeedback JSON on assistant messages from feedback modes.
+  feedback       Json?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([conversationId, createdAt])
+}
+
+/// One row per provider call: quota counting, cost accounting, abuse review.
+model AiUsage {
+  id             String          @id @default(cuid())
+  userId         String
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversationId String?
+  conversation   AiConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  provider       String
+  model          String
+  // chat | grammar-correction | naturalness | vocabulary | writing-analysis |
+  // speaking-assessment | stt | tts. Message quota counts chat/feedback rows;
+  // voice quota sums durationMs over stt rows.
+  feature        String          @default("chat")
+  durationMs     Int? // audio length for stt rows (voice quota)
+  inputTokens    Int             @default(0)
+  outputTokens   Int             @default(0)
+  costUsd        Float           @default(0)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([conversationId])
+}
+
+/// One scored speaking attempt (on-device transcript or server STT).
+model SpeechAttempt {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetText String
+  transcript String
+  scores     Json // SpeechAssessment from @lingora/shared assessSpeech()
+  durationMs Int?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId, createdAt])
+}
+
+// --------------------------------------------------------------- community
+model Friend {
+  id          String           @id @default(cuid())
+  requesterId String
+  requester   User             @relation("FriendRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  addresseeId String
+  addressee   User             @relation("FriendAddressee", fields: [addresseeId], references: [id], onDelete: Cascade)
+  status      FriendshipStatus @default(pending)
+  respondedAt DateTime? // when accepted/declined
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@unique([requesterId, addresseeId])
+  @@index([requesterId, status])
+  @@index([addresseeId, status])
+}
+
+model Group {
+  id          String             @id @default(cuid())
+  name        String
+  description String             @default("")
+  visibility  GroupVisibility    @default(public)
+  ownerId     String
+  owner       User               @relation("GroupOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members     GroupMember[]
+  messages    CommunityMessage[]
+  challenges  GroupChallenge[]
+  sharedPosts SharedContentPost[]
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  deletedAt   DateTime?
+
+  @@index([visibility])
+  @@index([ownerId])
+}
+
+model GroupMember {
+  id        String          @id @default(cuid())
+  groupId   String
+  group     Group           @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      GroupMemberRole @default(member)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@unique([groupId, userId])
+  @@index([userId])
+}
+
+model CommunityMessage {
+  id        String             @id @default(cuid())
+  groupId   String?
+  group     Group?             @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User               @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parentId  String?
+  parent    CommunityMessage?  @relation("MessageThread", fields: [parentId], references: [id], onDelete: SetNull)
+  replies   CommunityMessage[] @relation("MessageThread")
+  body      String
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  deletedAt DateTime?
+
+  @@index([groupId, createdAt])
+  @@index([authorId, createdAt])
+  @@index([parentId])
+}
+
+model Report {
+  id             String       @id @default(cuid())
+  reporterId     String
+  reporter       User         @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUserId String?
+  reportedUser   User?        @relation("ReportedUser", fields: [reportedUserId], references: [id], onDelete: SetNull)
+  targetType     String // "message" | "group" | "user" | "post" | "direct_message"
+  moderationActions ModerationAction[]
+  targetId       String
+  reason         String
+  status         ReportStatus @default(open)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([status, createdAt])
+  @@index([reporterId])
+  @@index([reportedUserId])
+}
+
+model Block {
+  id        String   @id @default(cuid())
+  blockerId String
+  blocker   User     @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   User     @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([blockerId, blockedId])
+  @@index([blockedId])
+}
+
+// ----------------------------------------------------------------- billing
+/// Mirror of a @lingora/shared PLANS entry (seeded); slug = PlanId.
+model Plan {
+  id            String         @id @default(cuid())
+  slug          String         @unique // "free" | "premium"
+  name          String
+  limits        Json           @default("{}")
+  features      Json           @default("[]")
+  subscriptions Subscription[]
+  entitlements  Entitlement[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+}
+
+model Subscription {
+  id               String             @id @default(cuid())
+  userId           String
+  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId           String
+  plan             Plan               @relation(fields: [planId], references: [id], onDelete: Restrict)
+  status           SubscriptionStatus @default(active)
+  provider         String             @default("") // "apple" | "google" | "stripe"
+  providerSubId    String? // provider subscription id (originalTransactionId / purchase token id / sub_...)
+  providerCustomerId String?
+  productId        String? // store product / Stripe price id actually purchased
+  currentPeriodStart DateTime?
+  currentPeriodEnd DateTime?
+  trialEndsAt      DateTime?
+  graceEndsAt      DateTime? // billing-retry grace window end (past_due/grace)
+  cancelledAt      DateTime?
+  cancelAtPeriodEnd Boolean           @default(false)
+  transactions     Transaction[]
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  @@index([userId, status])
+  @@index([planId])
+  @@index([providerSubId])
+  @@unique([provider, providerSubId])
+}
+
+/// Feature grant, either from a plan or granted directly to a user (promo/comp).
+model Entitlement {
+  id        String    @id @default(cuid())
+  planId    String?
+  plan      Plan?     @relation(fields: [planId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feature   String // matches @lingora/shared feature strings
+  expiresAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@unique([planId, feature])
+  @@unique([userId, feature])
+  @@index([feature])
+}
+
+model Transaction {
+  id             String            @id @default(cuid())
+  userId         String
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscriptionId String?
+  subscription   Subscription?     @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  provider       String
+  providerTxnId  String?           @unique
+  amountCents    Int
+  currency       String            @default("USD")
+  status         TransactionStatus @default(pending)
+  productId      String?
+  rawReceipt     Json? // store receipt / webhook payload for reconciliation
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([subscriptionId])
+}
+
+// ------------------------------------------------------- platform services
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  body      String           @default("")
+  data      Json             @default("{}")
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@index([userId, readAt, createdAt])
+}
+
+model MediaAsset {
+  id         String      @id @default(cuid())
+  ownerId    String?
+  owner      User?       @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  kind       MediaKind
+  status     MediaStatus @default(pending_upload)
+  storageKey String      @unique // object-storage key; bucket/creds stay server-side
+  mimeType   String
+  sizeBytes  Int         @default(0)
+  durationMs Int?
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  deletedAt  DateTime?
+
+  @@index([ownerId, kind])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String // "cms.course.publish", "auth.login", "billing.refund", ...
+  entityType String
+  entityId   String
+  metadata   Json     @default("{}")
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+}
+
+/// Offline-first sync ledger: one row per (user, entity) with the latest
+/// client payload, so pull can replay changes since a cursor. Conflict policy
+/// is last-write-wins on clientUpdatedAt for now (see modules/sync).
+model SyncRecord {
+  id              String        @id @default(cuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entityType      String // "flashcard" | "savedWord" | "dailyActivity" | ...
+  entityId        String // client-generated id for offline-created rows
+  operation       SyncOperation @default(upsert)
+  payload         Json          @default("{}")
+  clientUpdatedAt DateTime
+  clientVersion   Int           @default(0) // client's per-entity version counter
+  deviceId        String? // last writer device, for conflict diagnostics
+  serverVersion   Int           @default(1)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  deletedAt       DateTime?
+
+  @@unique([userId, entityType, entityId])
+  @@index([userId, updatedAt])
+}
+
+// ------------------------------------------------------- auth: OAuth / tokens / OTP
+model OAuthAccount {
+  id             String        @id @default(cuid())
+  userId         String
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider       OAuthProvider
+  providerUserId String // stable `sub` claim from the provider
+  email          String? // email as asserted by the provider at link time
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@unique([provider, providerUserId])
+  @@index([userId])
+}
+
+/// Single-use, expiring token for email verification / password reset.
+/// Only the SHA-256 hash of the raw token is stored.
+model AuthToken {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   AuthTokenPurpose
+  tokenHash String           @unique
+  expiresAt DateTime
+  usedAt    DateTime? // set on consumption or when superseded by a newer token
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+}
+
+/// Phone OTP challenge. Only a hash of the code is stored; attempts are
+/// counted server-side and the challenge locks at maxAttempts.
+model OtpChallenge {
+  id          String    @id @default(cuid())
+  userId      String? // null until the phone is matched/created at verify time
+  user        User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  phone       String // E.164
+  codeHash    String // sha256(phone + ":" + code)
+  purpose     String    @default("login")
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([phone, createdAt])
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ------------------------------------------------------------ lesson progress
+model LessonProgress {
+  id             String               @id @default(cuid())
+  userId         String
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lessonId       String
+  lesson         Lesson               @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  status         LessonProgressStatus @default(not_started)
+  scorePercent   Int?
+  xpEarned       Int                  @default(0) // XP actually awarded (first completion only)
+  startedAt      DateTime?
+  completedAt    DateTime?
+  lastAccessedAt DateTime             @default(now())
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@unique([userId, lessonId])
+  @@index([userId, status])
+  @@index([lessonId])
+}
+
+// ------------------------------------------------- phase 4: community extras
+/// Direct message. Conversations are derived by grouping on the other party;
+/// REST polling uses createdAt cursors (no WebSocket gateway yet).
+model DirectMessage {
+  id          String    @id @default(cuid())
+  senderId    String
+  sender      User      @relation("DmSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipientId String
+  recipient   User      @relation("DmRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  body        String
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  @@index([senderId, recipientId, createdAt])
+  @@index([recipientId, senderId, createdAt])
+  @@index([recipientId, readAt])
+}
+
+model GroupChallenge {
+  id          String                      @id @default(cuid())
+  groupId     String
+  group       Group                       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  createdById String
+  createdBy   User                        @relation("GroupChallengeCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  title       String
+  metric      ChallengeMetric             @default(xp)
+  target      Int
+  startsAt    DateTime
+  endsAt      DateTime
+  status      GroupChallengeStatus        @default(active)
+  participants GroupChallengeParticipant[]
+  createdAt   DateTime                    @default(now())
+  updatedAt   DateTime                    @updatedAt
+  deletedAt   DateTime?
+
+  @@index([groupId, status, endsAt])
+  @@index([createdById])
+}
+
+/// Join row only: progress is derived from DailyActivity in the challenge
+/// window at read time, so clients cannot inflate their own score.
+model GroupChallengeParticipant {
+  id          String         @id @default(cuid())
+  challengeId String
+  challenge   GroupChallenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  joinedAt    DateTime       @default(now())
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@unique([challengeId, userId])
+  @@index([userId])
+}
+
+model SharedContentPost {
+  id         String           @id @default(cuid())
+  authorId   String
+  author     User             @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  kind       SharedContentKind @default(post)
+  title      String           @default("")
+  body       String
+  visibility SharedVisibility @default(public)
+  groupId    String? // required when visibility = group
+  group      Group?           @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  metadata   Json             @default("{}") // e.g. { lessonId, achievementSlug }
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  deletedAt  DateTime?
+
+  @@index([authorId, createdAt])
+  @@index([visibility, createdAt])
+  @@index([groupId, createdAt])
+}
+
+/// One moderation decision on a report (admin/editor queue).
+model ModerationAction {
+  id          String               @id @default(cuid())
+  reportId    String?
+  report      Report?              @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  moderatorId String
+  moderator   User                 @relation("Moderator", fields: [moderatorId], references: [id], onDelete: Cascade)
+  action      ModerationActionType
+  targetType  String
+  targetId    String
+  note        String               @default("")
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  @@index([reportId])
+  @@index([moderatorId, createdAt])
+  @@index([targetType, targetId])
+}
+
+// ---------------------------------------------------- phase 4: billing hooks
+/// Provider webhook ledger. (provider, eventId) uniqueness is the idempotency
+/// key: a redelivered event is acknowledged without re-processing.
+model WebhookEvent {
+  id          String             @id @default(cuid())
+  provider    String // "apple" | "google" | "stripe"
+  eventId     String
+  type        String
+  payload     Json               @default("{}")
+  status      WebhookEventStatus @default(received)
+  processedAt DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@unique([provider, eventId])
+  @@index([provider, type, createdAt])
+}
+
+// ------------------------------------------------- phase 4: goals/challenges
+model WeeklyGoal {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  weekStart     DateTime @db.Date // Monday of the goal week (user-local)
+  targetXp      Int      @default(350)
+  targetMinutes Int      @default(150)
+  targetLessons Int      @default(7)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, weekStart])
+}
+
+/// Daily/weekly personal challenge claim ledger. Targets/progress are derived
+/// deterministically; a row exists once the reward has been claimed (or the
+/// challenge completed), which makes claiming idempotent.
+model PeriodChallenge {
+  id           String          @id @default(cuid())
+  userId       String
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  period       ChallengePeriod
+  periodStart  DateTime        @db.Date
+  metric       ChallengeMetric
+  target       Int
+  rewardXp     Int             @default(0)
+  completedAt  DateTime?
+  rewardClaimedAt DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@unique([userId, period, periodStart, metric])
+}
+
+// ------------------------------------------------------- personal studio
+/// Personal Learning Studio: learner-owned notes, decks, custom quizzes,
+/// saved-content library and text analyses. Everything is private to its
+/// owner (enforced in modules/studio by scoping every query to userId).
+model PersonalNote {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String    @default("")
+  body      String    @default("")
+  tags      Json      @default("[]") // string[]
+  pinned    Boolean   @default(false)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([userId, pinned, updatedAt])
+}
+
+model FlashcardDeck {
+  id          String      @id @default(cuid())
+  userId      String
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  description String      @default("")
+  cards       Flashcard[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  deletedAt   DateTime?
+
+  @@index([userId, updatedAt])
+}
+
+/// Learner-built quiz. Questions are owned rows (not bank Questions) so a
+/// personal quiz can never mutate shared content.
+model CustomQuiz {
+  id          String              @id @default(cuid())
+  userId      String
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  description String              @default("")
+  questions   CustomQuizQuestion[]
+  attempts    CustomQuizAttempt[]
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  deletedAt   DateTime?
+
+  @@index([userId, updatedAt])
+}
+
+model CustomQuizQuestion {
+  id          String     @id @default(cuid())
+  quizId      String
+  quiz        CustomQuiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  prompt      String
+  explanation String     @default("")
+  skill       Skill?
+  level       CefrLevel?
+  // [{ id, text, isCorrect }] — isCorrect is server-only until an attempt
+  // is submitted (stripped from the take view in modules/studio).
+  options     Json       @default("[]")
+  sortOrder   Int        @default(0)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([quizId, sortOrder])
+}
+
+model CustomQuizAttempt {
+  id           String     @id @default(cuid())
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  quizId       String
+  quiz         CustomQuiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  scorePercent Int
+  correctCount Int
+  totalCount   Int
+  weakSkills   Json       @default("[]")
+  answers      Json       @default("[]") // [{ questionId, selectedOptionId }]
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([quizId, createdAt])
+}
+
+/// Saved-content library: bookmarks to lessons/courses/words/exams or an
+/// external link (kind=external, refId=url, url set). Title is a snapshot
+/// so the library renders even if the target is later unpublished.
+model SavedContent {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      SavedContentKind
+  refId     String
+  title     String           @default("")
+  url       String?
+  note      String           @default("")
+  tags      Json             @default("[]") // string[]
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  deletedAt DateTime?
+
+  @@unique([userId, kind, refId])
+  @@index([userId, kind, createdAt])
+}
+
+/// One learner text submitted for AI feedback. When AI is not configured
+/// server-side the row is kept with status ai_not_configured and feedback
+/// null — feedback is never fabricated; retry runs it once configured.
+model TextAnalysis {
+  id        String             @id @default(cuid())
+  userId    String
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text      String
+  mode      String             @default("writing-analysis") // structured FEEDBACK_MODES value
+  level     CefrLevel?
+  status    TextAnalysisStatus @default(pending_ai)
+  feedback  Json? // StructuredFeedback from @lingora/shared, when completed
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  deletedAt DateTime?
+
+  @@index([userId, createdAt])
+}

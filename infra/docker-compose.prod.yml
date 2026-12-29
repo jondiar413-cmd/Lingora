@@ -1,0 +1,210 @@
+# LINGORA production stack (single-host Docker Compose).
+#
+#   cp infra/.env.production.example infra/.env.production   # fill secrets
+#   docker compose --env-file infra/.env.production \
+#     -f infra/docker-compose.prod.yml up -d --build
+#   infra/scripts/migrate-seed.sh                            # migrate + seed
+#   SMOKE_BASE_URL=https://api.$DOMAIN/api/v1 infra/scripts/smoke-test.sh
+#
+# Secrets live ONLY in infra/.env.production on the host (gitignored) or in
+# the hosting secret manager — never in this file or the repo. The
+# --env-file flag matters: Compose interpolation (${...}) reads that file,
+# while env_file: below injects the same values into containers.
+#
+# Topology: Caddy is the only public entrypoint (80/443). api/cms are
+# reachable only through Caddy; postgres/redis are on an internal network
+# with no published ports at all.
+
+name: lingora-prod
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app-env: &app-env
+  NODE_ENV: production
+  # Behind Caddy: trust one proxy hop for req.ip / rate limiting.
+  TRUST_PROXY: "true"
+  # Built from parts so the password has a single source of truth.
+  # POSTGRES_PASSWORD / REDIS_PASSWORD must therefore be URL-safe
+  # (use e.g. `openssl rand -hex 32` — hex needs no URL-encoding).
+  DATABASE_URL: postgresql://${POSTGRES_USER:-lingora}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (see infra/.env.production.example)}@postgres:5432/${POSTGRES_DB:-lingora}?schema=public
+  REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required (see infra/.env.production.example)}@redis:6379
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-lingora}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-lingora}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+        reservations: { memory: 256M }
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    logging: *default-logging
+    # Password via env interpolation. Note: it is visible in
+    # `docker inspect` / process list on the host — acceptable for a
+    # single-host deployment; use a mounted redis.conf if that matters.
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    volumes:
+      - redis-data:/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512M }
+        reservations: { memory: 128M }
+
+  api:
+    image: ${API_IMAGE:-lingora-api:latest}
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    logging: *default-logging
+    env_file: [.env.production]
+    environment:
+      <<: *app-env
+      PORT: "3000"
+    expose: ["3000"] # only via Caddy; not published on the host
+    networks: [frontend, backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+        reservations: { memory: 256M }
+
+  worker:
+    # Same image as the API; BullMQ consumer (notifications + privacy).
+    image: ${API_IMAGE:-lingora-api:latest}
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    command: ["node", "dist/worker.js"]
+    restart: unless-stopped
+    logging: *default-logging
+    env_file: [.env.production]
+    environment:
+      <<: *app-env
+    networks: [backend] # no HTTP surface at all
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    # No HTTP endpoint to probe; liveness = process + restart policy +
+    # queue logs. (A heartbeat-file healthcheck is a possible follow-up.)
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512M }
+        reservations: { memory: 128M }
+
+  cms:
+    image: ${CMS_IMAGE:-lingora-cms:latest}
+    build:
+      context: ..
+      dockerfile: apps/cms/Dockerfile
+      args:
+        # Inlined into the client bundle at build time (public URL only).
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.example.com}
+    restart: unless-stopped
+    logging: *default-logging
+    env_file: [.env.production]
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      HOSTNAME: 0.0.0.0
+    expose: ["3001"] # only via Caddy
+    networks: [frontend]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512M }
+        reservations: { memory: 128M }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      # e.g. DOMAIN=lingora.example.com -> api./cms. subdomains (Caddyfile).
+      DOMAIN: ${DOMAIN:?DOMAIN is required (see infra/.env.production.example)}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [frontend]
+    depends_on:
+      api: { condition: service_healthy }
+      cms: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+        reservations: { memory: 64M }
+
+networks:
+  frontend:
+  backend:
+    internal: true # postgres/redis/worker have no outbound internet route
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:
