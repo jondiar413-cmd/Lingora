@@ -30,6 +30,9 @@ on:
   push:
     tags: ["v*"]
 
+permissions:
+  contents: read
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -41,14 +44,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: pnpm
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts --prod=false
+      - name: Generate Prisma client
+        run: pnpm --filter @lingora/api exec prisma generate --schema prisma/schema.prisma
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+          DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
+          CHECKPOINT_DISABLE: "1"
       - name: Lint
         run: pnpm lint
       - name: Typecheck
@@ -85,8 +92,6 @@ jobs:
         if: steps.creds.outputs.configured == 'true'
       - uses: pnpm/action-setup@v4
         if: steps.creds.outputs.configured == 'true'
-        with:
-          version: 9
       - uses: actions/setup-node@v4
         if: steps.creds.outputs.configured == 'true'
         with:
@@ -94,7 +99,7 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         if: steps.creds.outputs.configured == 'true'
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts --prod=false
       - name: EAS build
         if: steps.creds.outputs.configured == 'true'
         working-directory: apps/mobile

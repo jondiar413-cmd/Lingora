@@ -8,6 +8,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   lint-typecheck-test:
     name: Lint, typecheck, test
@@ -17,8 +20,6 @@ jobs:
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 9
 
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
@@ -26,9 +27,20 @@ jobs:
           node-version: 20
           cache: pnpm
 
-      # TODO: switch to --frozen-lockfile once pnpm-lock.yaml is committed.
+      # --prod=false: devDependencies (typescript, eslint, jest) are needed.
+      # --ignore-scripts: native postinstalls are not needed for CI checks;
+      # the Prisma client is generated explicitly below.
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts --prod=false
+
+      - name: Generate Prisma client
+        run: pnpm --filter @lingora/api exec prisma generate --schema prisma/schema.prisma
+        env:
+          # Placeholders so prisma can parse env() references. Not real
+          # credentials; CI never connects to a database here.
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+          DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
+          CHECKPOINT_DISABLE: "1"
 
       - name: Lint (Turborepo)
         run: pnpm lint
@@ -52,3 +64,5 @@ jobs:
           # Placeholder so `prisma validate` can parse env() references.
           # Not a real credential; CI never connects to a database here.
           DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+          DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
+          CHECKPOINT_DISABLE: "1"
