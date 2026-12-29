@@ -12,6 +12,9 @@ config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'node_modules'),
 ];
-config.resolver.disableHierarchicalLookup = true;
+// NOTE: do NOT set disableHierarchicalLookup with pnpm: transitive deps are
+// symlinked inside node_modules/.pnpm/<pkg>/node_modules and Metro must be
+// able to walk up into those folders (e.g. expo -> expo-modules-core,
+// expo-router -> @expo/metro-runtime, @babel/runtime).
 
 module.exports = config;
